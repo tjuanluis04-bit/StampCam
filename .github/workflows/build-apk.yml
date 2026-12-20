@@ -29,13 +29,15 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Instalar JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Preparar Android SDK
-        uses: android-actions/setup-android@v3
+      # Los runners de GitHub ya traen el Android SDK (ANDROID_HOME). Solo aseguramos las licencias.
+      - name: Aceptar licencias del Android SDK
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Preparar Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
