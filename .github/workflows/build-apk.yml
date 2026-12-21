@@ -37,7 +37,7 @@ jobs:
       # Los runners de GitHub ya traen el Android SDK (ANDROID_HOME). Solo aseguramos las licencias.
       - name: Aceptar licencias del Android SDK
         run: |
-          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          yes 2>/dev/null | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Preparar Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -58,7 +58,7 @@ jobs:
           echo "KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}" >> "$GITHUB_ENV"
 
       - name: Compilar
-        run: gradle ${{ matrix.task }} --stacktrace
+        run: gradle ${{ matrix.task }} --console=plain
 
       - name: Subir APK
         uses: actions/upload-artifact@v4

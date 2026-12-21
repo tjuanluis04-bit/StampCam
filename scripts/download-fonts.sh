@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Descarga tipografías abiertas (licencia OFL) de Google Fonts a app/src/main/assets/fonts.
+# Descarga tipografías abiertas (licencias OFL / Apache 2.0) de Google Fonts a app/src/main/assets/fonts.
 # Es OPCIONAL: si una descarga falla se omite y la app compila igual.
 # Cada .ttf que haya en esa carpeta aparece solo en la pestaña "Fuente" de la app.
 set -u
 DEST="app/src/main/assets/fonts"
-BASE="https://raw.githubusercontent.com/google/fonts/main/ofl"
+BASE="https://raw.githubusercontent.com/google/fonts/main"
 mkdir -p "$DEST"
 
 # formato:  ruta-en-el-repo : nombre-final.ttf
@@ -44,7 +44,14 @@ ok=0
 for entry in "${FONTS[@]}"; do
   path="${entry%%:*}"
   name="${entry##*:}"
-  if curl -fsSL --retry 2 --max-time 40 "$BASE/$path" -o "$DEST/$name"; then
+  got=0
+  for lic in ofl apache ufl; do
+    if curl -fsSL --retry 2 --max-time 40 "$BASE/$lic/$path" -o "$DEST/$name" 2>/dev/null; then
+      got=1
+      break
+    fi
+  done
+  if [ "$got" -eq 1 ]; then
     ok=$((ok + 1))
   else
     echo "omitida: $name"

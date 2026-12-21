@@ -53,7 +53,7 @@ La pestaña **Fuente** lee automáticamente cada archivo `.ttf` / `.otf` de `app
 
 - El workflow ejecuta `scripts/download-fonts.sh`, que intenta bajar ~29 fuentes abiertas de Google Fonts (Orbitron, Press Start 2P, VT323, Bebas Neue, Pacifico, Special Elite…). Si alguna descarga falla se omite y el APK compila igual.
 - Para agregar las tuyas, copia los archivos a esa carpeta y vuelve a compilar.
-- Esas fuentes usan licencia OFL; si distribuyes el APK, conserva sus avisos de licencia.
+- Esas fuentes usan licencia OFL o Apache 2.0; si distribuyes el APK, conserva sus avisos de licencia.
 
 ## Estructura
 
@@ -79,4 +79,4 @@ app/src/main/java/com/stampcam/app/
 
 ## Si la compilación falla
 
-Abre el paso **Compilar** del workflow, copia el primer error (`e: file://…`) y pásalo para corregirlo. El código se escribió sin poder compilarlo en el entorno de creación, así que es posible que la primera ejecución pida un ajuste menor.
+Abre el paso **Compilar** del workflow, copia solo las líneas que empiezan con `e:` y pásalo para corregirlo. El código se escribió sin poder compilarlo en el entorno de creación, así que es posible que la primera ejecución pida un ajuste menor.
