@@ -130,6 +130,8 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun locked(): Boolean = recording || busy || countdown > 0
 
+    // @JvmName evita el choque con el setter que Kotlin genera para la propiedad `mode`.
+    @JvmName("selectMode")
     fun setMode(m: CaptureMode) {
         if (locked() || m == mode) return
         mode = m
