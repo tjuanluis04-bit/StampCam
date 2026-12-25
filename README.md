@@ -4,14 +4,14 @@ Cámara para Android que **graba video y toma fotos con la fecha y la hora incru
 
 ## Qué hace
 
-- **Foto y video** con el sello pintado dentro de la imagen (no es una capa aparte).
-- **6 posiciones**: las 4 esquinas y arriba/abajo al centro.
-- **12 estilos listos** (Cámara 90, LCD verde, Neón, VHS, Máquina, Elegante…) y personalización total.
-- **22 tipografías** incluidas, entre ellas dos de 7 segmentos dibujadas en código (*Digital* y *LCD*). Más fuentes opcionales (ver abajo).
-- **32 colores + 9 degradados**, opacidad, tamaño, sombra, contorno, resplandor y fondo (oscuro, claro o sólido).
-- **8 formatos de fecha y 4 de hora**, modo de dos líneas, MAYÚSCULAS y un texto extra (por ejemplo, el nombre de una obra).
-- Vista previa en vivo idéntica al resultado, incluso si giras el teléfono.
-- Zoom con pellizco, enfoque al tocar, flash/linterna, temporizador (3 s / 10 s), cuadrícula, cámara frontal y calidad de video HD / Full HD / 4K.
+- **Foto y video** con la fecha, la hora y tu logo pintados dentro de la imagen.
+- **35 estilos listos** y personalización total: 6 posiciones para la fecha, 32 colores, 13 degradados, sombra, contorno, resplandor y fondo.
+- **Unas 60 tipografías** (del sistema y de Google Fonts), la mayoría gruesas y vistosas, más dos de 7 segmentos (*Digital* y *LCD*).
+- **Tu logo en PNG**: se recorta solo, con posición (9 zonas), tamaño, opacidad y sombra.
+- **Visor de capturas**: toca la miniatura para deslizar entre fotos y videos, hacer zoom, reproducir, compartir o borrar.
+- **Grabación con la pantalla apagada**: bloquea el teléfono y sigue grabando (verás una notificación con el botón *Detener*). También hay un modo de *pantalla negra*.
+- **Sonido de captura y video** que se puede desactivar.
+- Zoom con pellizco, enfoque al tocar, flash/linterna, temporizador, cuadrícula, cámara frontal y video HD / Full HD / 4K.
 - Las capturas se guardan en `Pictures/StampCam` y `Movies/StampCam`; no pide permisos de almacenamiento.
 
 ## Compilar el APK con GitHub Actions
@@ -25,7 +25,7 @@ Cámara para Android que **graba video y toma fotos con la fecha y la hora incru
    git push origin v1.0.0
    ```
 
-> Sin llave propia, el APK *release* se firma con la llave de depuración: se instala sin problema, pero no sirve para Google Play.
+> Sin llave propia, los APK se firman con la llave fija `app/debug.keystore` incluida en el proyecto, para que cada versión nueva se instale encima de la anterior. Sirve para uso personal; para Google Play usa tu propia llave (abajo).
 
 ### Firmar con tu propia llave (opcional)
 
@@ -47,26 +47,31 @@ En **Settings → Secrets and variables → Actions** agrega:
 
 Guarda `release.jks` en un lugar seguro: con la misma llave podrás actualizar la app sin desinstalarla.
 
-## Más tipografías
+## Más tipografías y logos
 
-La pestaña **Fuente** lee automáticamente cada archivo `.ttf` / `.otf` de `app/src/main/assets/fonts/`.
+La pestaña **Fuente** lee cada archivo `.ttf` / `.otf` de `app/src/main/assets/fonts/`.
 
-- El workflow ejecuta `scripts/download-fonts.sh`, que intenta bajar ~29 fuentes abiertas de Google Fonts (Orbitron, Press Start 2P, VT323, Bebas Neue, Pacifico, Special Elite…). Si alguna descarga falla se omite y el APK compila igual.
+- El workflow ejecuta `scripts/download-fonts.sh`, que descarga 40 fuentes de Google Fonts. Si alguna falla se omite y el APK compila igual.
 - Para agregar las tuyas, copia los archivos a esa carpeta y vuelve a compilar.
-- Esas fuentes usan licencia OFL o Apache 2.0; si distribuyes el APK, conserva sus avisos de licencia.
+- Las fuentes usan licencia OFL o Apache 2.0; si distribuyes el APK, conserva sus avisos.
+
+Los PNG de `app/src/main/assets/logos/` aparecen precargados en la pestaña **Logo**. Desde la app puedes añadir más.
 
 ## Estructura
 
 ```
 app/src/main/java/com/stampcam/app/
 ├── MainActivity.kt          permisos y arranque
+├── StampCamApp.kt           cámara única que sobrevive a la pantalla apagada
 ├── stamp/
 │   ├── StampModels.kt       ajustes, fuentes, colores, degradados y estilos
 │   ├── StampRenderer.kt     dibuja el sello (foto, video y vista previa usan lo mismo)
-│   └── StampStore.kt        recuerda tu configuración
+│   ├── StampStore.kt        recuerda tu configuración
+│   └── LogoStore.kt         tus logos PNG
 ├── camera/
 │   ├── CameraEngine.kt      CameraX: foto estampada y video con OverlayEffect
-│   └── MediaLoader.kt       miniatura de la última captura
+│   ├── RecordingService.kt  mantiene la grabación con la pantalla apagada
+│   └── MediaLoader.kt       lista las capturas para el visor
 └── ui/                      Compose: visor, controles y panel de estilos
 ```
 
@@ -76,6 +81,10 @@ app/src/main/java/com/stampcam/app/
 - **Foto**: se decodifica el JPEG, se endereza, se dibuja el sello sobre los píxeles y se guarda en JPEG calidad 95 (máx. ~12 MP).
 - **Video**: el sello se mezcla en cada fotograma con `OverlayEffect` de CameraX; respeta recorte, rotación y espejo del fotograma.
 - La interfaz es vertical, pero la foto y el video salen en la orientación en que sostengas el teléfono.
+
+## Si la grabación se corta con la pantalla apagada
+
+Algunos fabricantes (Xiaomi, Huawei, Oppo, Realme…) cierran las apps en segundo plano para ahorrar batería. En **Ajustes del teléfono → Apps → StampCam → Batería** elige *Sin restricciones*, o usa el modo de *pantalla negra*.
 
 ## Si la compilación falla
 

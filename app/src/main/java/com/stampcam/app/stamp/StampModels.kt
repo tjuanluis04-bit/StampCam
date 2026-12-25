@@ -11,6 +11,13 @@ enum class StampPosition(val horizontal: Int, val vertical: Int) {
     BOTTOM_START(-1, 1), BOTTOM_CENTER(0, 1), BOTTOM_END(1, 1)
 }
 
+/** Posición del logo: las 9 zonas del encuadre. */
+enum class LogoPosition(val horizontal: Int, val vertical: Int) {
+    TOP_START(-1, -1), TOP_CENTER(0, -1), TOP_END(1, -1),
+    CENTER_START(-1, 0), CENTER(0, 0), CENTER_END(1, 0),
+    BOTTOM_START(-1, 1), BOTTOM_CENTER(0, 1), BOTTOM_END(1, 1)
+}
+
 enum class DateFormatOption(val pattern: String) {
     DMY("dd/MM/yyyy"),
     MDY("MM/dd/yyyy"),
@@ -47,7 +54,8 @@ data class StampFont(
     val style: Int = Typeface.NORMAL,
     val ghost: Boolean = false,
     val slant: Float = 0f,
-    val assetPath: String = ""
+    val assetPath: String = "",
+    val weight: Int = 0
 )
 
 data class StampGradient(val id: String, val label: String, val colors: IntArray)
@@ -55,6 +63,8 @@ data class StampGradient(val id: String, val label: String, val colors: IntArray
 data class StampSettings(
     val enabled: Boolean = true,
     val grid: Boolean = false,
+    val sound: Boolean = true,
+    val screenOffRecording: Boolean = true,
     val videoQuality: VideoQualityOption = VideoQualityOption.FHD,
     val presetId: String = "classic",
     val fontId: String = "sans_medium",
@@ -73,11 +83,18 @@ data class StampSettings(
     val background: StampBackground = StampBackground.NONE,
     val shadow: Boolean = true,
     val outline: Boolean = false,
-    val glow: Boolean = false
+    val glow: Boolean = false,
+    val logoId: String = "",
+    val logoPosition: LogoPosition = LogoPosition.TOP_END,
+    val logoSize: Float = 32f,
+    val logoOpacity: Float = 1f,
+    val logoShadow: Boolean = true
 ) {
     fun toJson(): String = JSONObject().apply {
         put("enabled", enabled)
         put("grid", grid)
+        put("sound", sound)
+        put("screenOffRecording", screenOffRecording)
         put("videoQuality", videoQuality.name)
         put("presetId", presetId)
         put("fontId", fontId)
@@ -97,6 +114,11 @@ data class StampSettings(
         put("shadow", shadow)
         put("outline", outline)
         put("glow", glow)
+        put("logoId", logoId)
+        put("logoPosition", logoPosition.name)
+        put("logoSize", logoSize.toDouble())
+        put("logoOpacity", logoOpacity.toDouble())
+        put("logoShadow", logoShadow)
     }.toString()
 
     companion object {
@@ -108,6 +130,8 @@ data class StampSettings(
                 StampSettings(
                     enabled = o.optBoolean("enabled", d.enabled),
                     grid = o.optBoolean("grid", d.grid),
+                    sound = o.optBoolean("sound", d.sound),
+                    screenOffRecording = o.optBoolean("screenOffRecording", d.screenOffRecording),
                     videoQuality = enumOr(o.optString("videoQuality"), d.videoQuality),
                     presetId = o.optString("presetId", d.presetId),
                     fontId = o.optString("fontId", d.fontId),
@@ -126,7 +150,12 @@ data class StampSettings(
                     background = enumOr(o.optString("background"), d.background),
                     shadow = o.optBoolean("shadow", d.shadow),
                     outline = o.optBoolean("outline", d.outline),
-                    glow = o.optBoolean("glow", d.glow)
+                    glow = o.optBoolean("glow", d.glow),
+                    logoId = o.optString("logoId", d.logoId),
+                    logoPosition = enumOr(o.optString("logoPosition"), d.logoPosition),
+                    logoSize = o.optDouble("logoSize", d.logoSize.toDouble()).toFloat(),
+                    logoOpacity = o.optDouble("logoOpacity", d.logoOpacity.toDouble()).toFloat(),
+                    logoShadow = o.optBoolean("logoShadow", d.logoShadow)
                 )
             } catch (e: Exception) {
                 d
@@ -148,11 +177,12 @@ object StampFonts {
         StampFont("sans", "Clásica", family = "sans-serif"),
         StampFont("sans_bold", "Negrita", family = "sans-serif", style = Typeface.BOLD),
         StampFont("sans_black", "Black", family = "sans-serif-black"),
+        StampFont("black_italic", "Impacto", family = "sans-serif-black", style = Typeface.ITALIC),
         StampFont("sans_light", "Ligera", family = "sans-serif-light"),
-        StampFont("sans_thin", "Fina", family = "sans-serif-thin"),
         StampFont("sans_italic", "Cursiva", family = "sans-serif", style = Typeface.ITALIC),
         StampFont("cond", "Condensada", family = "sans-serif-condensed"),
         StampFont("cond_bold", "Compacta", family = "sans-serif-condensed", style = Typeface.BOLD),
+        StampFont("cond_bi", "Turbo", family = "sans-serif-condensed", style = Typeface.BOLD_ITALIC),
         StampFont("smallcaps", "Versalitas", family = "sans-serif-smallcaps"),
         StampFont("serif", "Serif", family = "serif"),
         StampFont("serif_bold", "Serif Bold", family = "serif", style = Typeface.BOLD),
@@ -160,13 +190,15 @@ object StampFonts {
         StampFont("serif_bi", "Gala", family = "serif", style = Typeface.BOLD_ITALIC),
         StampFont("mono", "Mono", family = "monospace"),
         StampFont("mono_bold", "Terminal", family = "monospace", style = Typeface.BOLD),
-        StampFont("typewriter", "Máquina", family = "serif-monospace"),
         StampFont("casual", "Casual", family = "casual"),
         StampFont("cursive", "Manuscrita", family = "cursive"),
         StampFont("cursive_bold", "Trazo", family = "cursive", style = Typeface.BOLD),
         StampFont("seg7", "Digital", kind = FontKind.SEGMENT, slant = 0.14f),
         StampFont("lcd", "LCD", kind = FontKind.SEGMENT, ghost = true)
     )
+
+    /** Fuentes retiradas a pedido: se ignoran aunque el archivo siga en assets. */
+    private val removed = setOf("bebas neue", "cutive mono", "major mono display", "monoton", "playfair display")
 
     /** Fuentes del sistema + las que haya en assets/fonts (.ttf/.otf). */
     @Volatile
@@ -175,20 +207,28 @@ object StampFonts {
 
     private val cache = ConcurrentHashMap<String, Typeface>()
 
-    /** Escanea assets/fonts y agrega cada archivo como una tipografía más. */
+    /**
+     * Escanea assets/fonts y agrega cada archivo como una tipografía más.
+     * "Nombre@700.ttf" indica el grosor a usar en una fuente variable.
+     */
     fun init(context: Context) {
         val extra: List<StampFont> = try {
             (context.assets.list("fonts") ?: emptyArray<String>())
                 .filter { it.endsWith(".ttf", true) || it.endsWith(".otf", true) }
                 .sorted()
                 .map { file ->
+                    val stem = file.substringBeforeLast('.')
+                    val clean = stem.substringBefore('@')
                     StampFont(
-                        id = "asset:$file",
-                        label = prettify(file.substringBeforeLast('.')),
+                        id = "asset:$clean.${file.substringAfterLast('.')}",
+                        label = prettify(clean),
                         kind = FontKind.ASSET,
-                        assetPath = "fonts/$file"
+                        assetPath = "fonts/$file",
+                        weight = stem.substringAfter('@', "").toIntOrNull() ?: 0
                     )
                 }
+                .filter { it.label.lowercase() !in removed }
+                .distinctBy { it.id }
         } catch (e: Exception) {
             emptyList()
         }
@@ -209,7 +249,7 @@ object StampFonts {
         cache.getOrPut(font.id) {
             if (font.kind == FontKind.ASSET) {
                 try {
-                    Typeface.createFromAsset(context.assets, font.assetPath)
+                    loadAsset(context, font)
                 } catch (e: Exception) {
                     Typeface.DEFAULT
                 }
@@ -217,6 +257,16 @@ object StampFonts {
                 Typeface.create(font.family, font.style)
             }
         }
+
+    private fun loadAsset(context: Context, font: StampFont): Typeface {
+        if (font.weight > 0) {
+            val built: Typeface? = Typeface.Builder(context.assets, font.assetPath)
+                .setFontVariationSettings("'wght' ${font.weight}")
+                .build()
+            if (built != null) return built
+        }
+        return Typeface.createFromAsset(context.assets, font.assetPath)
+    }
 }
 
 object StampColors {
@@ -240,6 +290,10 @@ object StampColors {
         StampGradient("candy", "Dulce", intArrayOf(c(0xF093FB), c(0xF5576C))),
         StampGradient("gold", "Oro", intArrayOf(c(0xFFE259), c(0xFFA751))),
         StampGradient("ice", "Hielo", intArrayOf(c(0xE0F7FF), c(0x7FDBFF))),
+        StampGradient("navidad", "Navidad", intArrayOf(c(0xFF1744), c(0xFFFFFF), c(0x00E676))),
+        StampGradient("galaxia", "Galaxia", intArrayOf(c(0xD65BFF), c(0x21D4FD))),
+        StampGradient("amor", "Amor", intArrayOf(c(0xFF5F6D), c(0xFFC371))),
+        StampGradient("lima", "Lima", intArrayOf(c(0xD4FF59), c(0x00E5FF))),
         StampGradient(
             "rainbow", "Arcoíris",
             intArrayOf(c(0xFF0000), c(0xFFFF00), c(0x00FF00), c(0x00FFFF), c(0x0000FF), c(0xFF00FF))
@@ -253,105 +307,57 @@ object StampColors {
 data class StampPreset(val id: String, val label: String, val change: (StampSettings) -> StampSettings)
 
 object StampPresets {
-    private fun c(hex: Long): Int = (0xFF000000L or hex).toInt()
+    private fun preset(
+        id: String, label: String, font: String, color: Long, gradient: String = "", size: Float = 4f,
+        date: DateFormatOption = DateFormatOption.DMY, time: TimeFormatOption = TimeFormatOption.H24,
+        twoLines: Boolean = false, upper: Boolean = false, bg: StampBackground = StampBackground.NONE,
+        shadow: Boolean = false, outline: Boolean = false, glow: Boolean = false, opacity: Float = 1f
+    ) = StampPreset(id, label) {
+        it.copy(
+            presetId = id, fontId = font, color = (0xFF000000L or color).toInt(), gradientId = gradient,
+            opacity = opacity, sizePercent = size, dateFormat = date, timeFormat = time, twoLines = twoLines,
+            uppercase = upper, background = bg, shadow = shadow, outline = outline, glow = glow
+        )
+    }
+
+    private fun asset(name: String) = "asset:$name.ttf"
 
     val all: List<StampPreset> = listOf(
-        StampPreset("classic", "Clásico") {
-            it.copy(
-                presetId = "classic", fontId = "sans_medium", color = -1, gradientId = "", opacity = 1f,
-                sizePercent = 3.6f, dateFormat = DateFormatOption.DMY, timeFormat = TimeFormatOption.H24_SEC,
-                twoLines = false, uppercase = false, background = StampBackground.NONE,
-                shadow = true, outline = false, glow = false
-            )
-        },
-        StampPreset("film90", "Cámara 90") {
-            it.copy(
-                presetId = "film90", fontId = "seg7", color = c(0xFF8A1F), gradientId = "", opacity = 1f,
-                sizePercent = 4.2f, dateFormat = DateFormatOption.FILM, timeFormat = TimeFormatOption.H24,
-                twoLines = false, uppercase = false, background = StampBackground.NONE,
-                shadow = false, outline = false, glow = true
-            )
-        },
-        StampPreset("lcd", "LCD verde") {
-            it.copy(
-                presetId = "lcd", fontId = "lcd", color = c(0xB6FF6B), gradientId = "", opacity = 1f,
-                sizePercent = 4f, dateFormat = DateFormatOption.DMY, timeFormat = TimeFormatOption.H24_SEC,
-                twoLines = true, uppercase = false, background = StampBackground.SOFT_DARK,
-                shadow = false, outline = false, glow = true
-            )
-        },
-        StampPreset("neon", "Neón") {
-            it.copy(
-                presetId = "neon", fontId = "mono_bold", color = c(0x00F0FF), gradientId = "neon", opacity = 1f,
-                sizePercent = 3.8f, dateFormat = DateFormatOption.YMD, timeFormat = TimeFormatOption.H24_SEC,
-                twoLines = true, uppercase = false, background = StampBackground.NONE,
-                shadow = false, outline = false, glow = true
-            )
-        },
-        StampPreset("vhs", "Retro VHS") {
-            it.copy(
-                presetId = "vhs", fontId = "mono_bold", color = -1, gradientId = "", opacity = 1f,
-                sizePercent = 3.8f, dateFormat = DateFormatOption.SHORT, timeFormat = TimeFormatOption.H12,
-                twoLines = true, uppercase = true, background = StampBackground.NONE,
-                shadow = false, outline = true, glow = false
-            )
-        },
-        StampPreset("typewriter", "Máquina") {
-            it.copy(
-                presetId = "typewriter", fontId = "typewriter", color = c(0x1A1A1A), gradientId = "", opacity = 1f,
-                sizePercent = 3.4f, dateFormat = DateFormatOption.LONG, timeFormat = TimeFormatOption.H24,
-                twoLines = true, uppercase = false, background = StampBackground.SOFT_LIGHT,
-                shadow = false, outline = false, glow = false
-            )
-        },
-        StampPreset("elegant", "Elegante") {
-            it.copy(
-                presetId = "elegant", fontId = "serif_italic", color = c(0xFFD27A), gradientId = "gold", opacity = 1f,
-                sizePercent = 4f, dateFormat = DateFormatOption.LONG, timeFormat = TimeFormatOption.H24,
-                twoLines = true, uppercase = false, background = StampBackground.NONE,
-                shadow = true, outline = false, glow = false
-            )
-        },
-        StampPreset("minimal", "Mínimo") {
-            it.copy(
-                presetId = "minimal", fontId = "sans_light", color = -1, gradientId = "", opacity = 0.92f,
-                sizePercent = 3f, dateFormat = DateFormatOption.YMD, timeFormat = TimeFormatOption.H24,
-                twoLines = false, uppercase = false, background = StampBackground.NONE,
-                shadow = true, outline = false, glow = false
-            )
-        },
-        StampPreset("comic", "Cómic") {
-            it.copy(
-                presetId = "comic", fontId = "casual", color = c(0xFFE600), gradientId = "", opacity = 1f,
-                sizePercent = 4.4f, dateFormat = DateFormatOption.SHORT, timeFormat = TimeFormatOption.H24,
-                twoLines = true, uppercase = true, background = StampBackground.NONE,
-                shadow = false, outline = true, glow = false
-            )
-        },
-        StampPreset("military", "Militar") {
-            it.copy(
-                presetId = "military", fontId = "mono_bold", color = c(0x7CFF4D), gradientId = "", opacity = 1f,
-                sizePercent = 3.4f, dateFormat = DateFormatOption.DOTS, timeFormat = TimeFormatOption.H24_SEC,
-                twoLines = false, uppercase = false, background = StampBackground.SOFT_DARK,
-                shadow = false, outline = false, glow = false
-            )
-        },
-        StampPreset("sunset", "Atardecer") {
-            it.copy(
-                presetId = "sunset", fontId = "sans_black", color = c(0xFF8A1F), gradientId = "sunset", opacity = 1f,
-                sizePercent = 4f, dateFormat = DateFormatOption.SHORT, timeFormat = TimeFormatOption.H24,
-                twoLines = true, uppercase = true, background = StampBackground.NONE,
-                shadow = true, outline = false, glow = false
-            )
-        },
-        StampPreset("label", "Etiqueta") {
-            it.copy(
-                presetId = "label", fontId = "cond_bold", color = c(0xFF8A1F), gradientId = "", opacity = 1f,
-                sizePercent = 3.8f, dateFormat = DateFormatOption.DMY, timeFormat = TimeFormatOption.H24,
-                twoLines = false, uppercase = true, background = StampBackground.SOLID,
-                shadow = false, outline = false, glow = false
-            )
-        }
+        preset("classic", "Clásico", "sans_medium", 0xFFFFFF, size = 3.6f, time = TimeFormatOption.H24_SEC, shadow = true),
+        preset("film90", "Cámara 90", "seg7", 0xFF8A1F, size = 4.2f, date = DateFormatOption.FILM, glow = true),
+        preset("lcd", "LCD verde", "lcd", 0xB6FF6B, time = TimeFormatOption.H24_SEC, twoLines = true, bg = StampBackground.SOFT_DARK, glow = true),
+        preset("neon", "Neón", "mono_bold", 0x00F0FF, "neon", 3.8f, DateFormatOption.YMD, TimeFormatOption.H24_SEC, twoLines = true, glow = true),
+        preset("moderno", "Moderno", asset("Poppins ExtraBold"), 0xFFFFFF, date = DateFormatOption.SHORT, twoLines = true, shadow = true),
+        preset("impacto", "Impacto", asset("Archivo Black"), 0xFFFFFF, size = 4.2f, upper = true, shadow = true),
+        preset("fiesta", "Fiesta", asset("Lilita One"), 0xF093FB, "candy", 4.6f, DateFormatOption.SHORT, twoLines = true, upper = true, shadow = true, outline = true),
+        preset("oro", "Oro", asset("Shrikhand"), 0xFFE259, "gold", 4.4f, DateFormatOption.LONG, TimeFormatOption.H12, twoLines = true, shadow = true),
+        preset("cartel", "Cartel", asset("Titan One"), 0xFFEB3B, size = 4.6f, twoLines = true, shadow = true, outline = true),
+        preset("tropical", "Tropical", asset("Luckiest Guy"), 0xFFB347, "sunset", 4.8f, DateFormatOption.SHORT, twoLines = true, outline = true),
+        preset("oceano", "Océano", asset("Baloo"), 0x00C6FF, "ocean", 4.6f, DateFormatOption.SHORT, twoLines = true, shadow = true, outline = true),
+        preset("burbuja", "Burbuja", asset("Fredoka"), 0xFFFFFF, date = DateFormatOption.WEEKDAY, twoLines = true, bg = StampBackground.SOFT_DARK),
+        preset("hielo", "Hielo", asset("Titan One"), 0xE0F7FF, "ice", 4.2f, outline = true),
+        preset("deportivo", "Deportivo", asset("Russo One"), 0xFFE000, "fire", 4.4f, time = TimeFormatOption.H24_SEC, upper = true, outline = true),
+        preset("galaxia", "Galaxia", asset("Orbitron"), 0xD65BFF, "galaxia", 3.8f, DateFormatOption.YMD, TimeFormatOption.H24_SEC, twoLines = true, glow = true),
+        preset("retro80", "Retro 80", asset("Bungee"), 0x00F0FF, "neon", 4f, twoLines = true, glow = true),
+        preset("vhs", "Retro VHS", "mono_bold", 0xFFFFFF, size = 3.8f, date = DateFormatOption.SHORT, time = TimeFormatOption.H12, twoLines = true, upper = true, outline = true),
+        preset("vineta", "Viñeta", asset("Bangers"), 0xFFFFFF, size = 5f, date = DateFormatOption.SHORT, twoLines = true, upper = true, outline = true),
+        preset("comic", "Cómic", "casual", 0xFFE600, size = 4.4f, date = DateFormatOption.SHORT, twoLines = true, upper = true, outline = true),
+        preset("gordito", "Gordito", asset("Chango"), 0xD4FF59, "lima", 4f, shadow = true, outline = true),
+        preset("selfie", "Selfie", asset("Pacifico"), 0xFF4081, size = 4.2f, date = DateFormatOption.SHORT, time = TimeFormatOption.H12, shadow = true),
+        preset("amor", "Amor", asset("Dancing Script"), 0xFF5F6D, "amor", 5f, DateFormatOption.LONG, twoLines = true, shadow = true, outline = true),
+        preset("elegant", "Elegante", "serif_italic", 0xFFD27A, "gold", date = DateFormatOption.LONG, twoLines = true, shadow = true),
+        preset("navidad", "Navidad", asset("Lobster"), 0xFF1744, "navidad", 4.8f, DateFormatOption.LONG, twoLines = true, shadow = true, outline = true),
+        preset("grafiti", "Grafiti", asset("Permanent Marker"), 0x39FF14, size = 4.4f, twoLines = true, outline = true),
+        preset("terror", "Terror", asset("Creepster"), 0xFF9800, size = 5f, twoLines = true, glow = true),
+        preset("pixel", "Pixel", asset("Press Start 2P"), 0x39FF14, size = 2.6f, twoLines = true, bg = StampBackground.SOFT_DARK),
+        preset("cine", "Cine", asset("Anton"), 0xFFFFFF, size = 4.2f, date = DateFormatOption.DOTS, upper = true, bg = StampBackground.SOFT_DARK),
+        preset("noticiero", "Noticiero", asset("Kanit Bold"), 0xD50000, size = 3.6f, time = TimeFormatOption.H24_SEC, upper = true, bg = StampBackground.SOLID),
+        preset("naranja", "Naranja", asset("Paytone One"), 0xFF8A1F, size = 3.8f, bg = StampBackground.SOLID),
+        preset("periodico", "Periódico", asset("Alfa Slab One"), 0x1A1A1A, size = 3.4f, date = DateFormatOption.LONG, twoLines = true, bg = StampBackground.SOFT_LIGHT),
+        preset("sunset", "Atardecer", "sans_black", 0xFF8A1F, "sunset", date = DateFormatOption.SHORT, twoLines = true, upper = true, shadow = true),
+        preset("label", "Etiqueta", "cond_bold", 0xFF8A1F, size = 3.8f, upper = true, bg = StampBackground.SOLID),
+        preset("military", "Militar", "mono_bold", 0x7CFF4D, size = 3.4f, date = DateFormatOption.DOTS, time = TimeFormatOption.H24_SEC, bg = StampBackground.SOFT_DARK),
+        preset("minimal", "Mínimo", "sans_light", 0xFFFFFF, size = 3f, date = DateFormatOption.YMD, shadow = true, opacity = 0.92f)
     )
 
     fun byId(id: String): StampPreset? = all.firstOrNull { it.id == id }

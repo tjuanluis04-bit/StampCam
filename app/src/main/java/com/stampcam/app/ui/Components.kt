@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.stampcam.app.stamp.LogoPosition
 import com.stampcam.app.stamp.StampPosition
 import com.stampcam.app.stamp.StampRenderer
 import com.stampcam.app.stamp.StampSettings
@@ -183,6 +184,43 @@ fun PositionPicker(selected: StampPosition, onSelect: (StampPosition) -> Unit, m
                 )
             } else {
                 drawCircle(Color(0x40FFFFFF), 4.dp.toPx(), Offset(col * cw + cw / 2f, row * ch + ch / 2f))
+            }
+        }
+    }
+}
+
+/** Mini teléfono con 9 zonas para colocar el logo. */
+@Composable
+fun LogoPositionPicker(selected: LogoPosition, onSelect: (LogoPosition) -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    Canvas(
+        modifier
+            .clip(shape)
+            .background(AppColors.SurfaceHi)
+            .border(1.5.dp, AppColors.Line, shape)
+            .pointerInput(Unit) {
+                detectTapGestures { o ->
+                    val col = (o.x / (size.width / 3f)).toInt().coerceIn(0, 2)
+                    val row = (o.y / (size.height / 3f)).toInt().coerceIn(0, 2)
+                    onSelect(LogoPosition.entries.first { it.horizontal == col - 1 && it.vertical == row - 1 })
+                }
+            }
+    ) {
+        val cw = size.width / 3f
+        val ch = size.height / 3f
+        val inset = 5.dp.toPx()
+        for (p in LogoPosition.entries) {
+            val col = p.horizontal + 1
+            val row = p.vertical + 1
+            if (p == selected) {
+                drawRoundRect(
+                    color = AppColors.Accent,
+                    topLeft = Offset(col * cw + inset, row * ch + inset),
+                    size = Size(cw - inset * 2f, ch - inset * 2f),
+                    cornerRadius = CornerRadius(8.dp.toPx())
+                )
+            } else {
+                drawCircle(Color(0x40FFFFFF), 3.dp.toPx(), Offset(col * cw + cw / 2f, row * ch + ch / 2f))
             }
         }
     }

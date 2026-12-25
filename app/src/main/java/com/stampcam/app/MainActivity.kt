@@ -1,9 +1,11 @@
 package com.stampcam.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.WindowManager
@@ -47,12 +49,16 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.stampcam.app.camera.CameraEngine
+import com.stampcam.app.ui.AppColors
 import com.stampcam.app.ui.CameraScreen
 import com.stampcam.app.ui.CameraViewModel
-import com.stampcam.app.ui.AppColors
 import com.stampcam.app.ui.StampCamTheme
 
 class MainActivity : ComponentActivity() {
+    private val engine: CameraEngine
+        get() = (application as StampCamApp).engine
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -64,6 +70,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             StampCamTheme { AppRoot() }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        engine.onUiVisibility(true)
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) engine.onUiVisibility(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) engine.onUiDestroyed()
+        super.onDestroy()
     }
 }
 
@@ -85,8 +106,25 @@ private fun AppRoot() {
         camera = granted(Manifest.permission.CAMERA)
         mic = granted(Manifest.permission.RECORD_AUDIO)
     }
-    val request = { launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }
-    LaunchedEffect(Unit) { if (!camera) request() }
+    val request = {
+        // Las notificaciones permiten detener la grabación desde la pantalla de bloqueo.
+        val permissions = if (Build.VERSION.SDK_INT >= 33) {
+            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+        }
+        launcher.launch(permissions)
+    }
+    LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("stampcam", Context.MODE_PRIVATE)
+        val askNotifications = Build.VERSION.SDK_INT >= 33 &&
+            !granted(Manifest.permission.POST_NOTIFICATIONS) &&
+            !prefs.getBoolean("asked_notifications", false)
+        if (!camera || askNotifications) {
+            prefs.edit().putBoolean("asked_notifications", true).apply()
+            request()
+        }
+    }
 
     if (camera) {
         val vm: CameraViewModel = viewModel()

@@ -9,4 +9,5 @@
 .cxx/
 *.jks
 *.keystore
+!app/debug.keystore
 app/build/

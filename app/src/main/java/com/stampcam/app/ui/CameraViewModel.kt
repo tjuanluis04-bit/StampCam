@@ -1,6 +1,7 @@
 package com.stampcam.app.ui
 
 import android.app.Application
+import android.net.Uri
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.camera.core.ImageCapture
@@ -9,17 +10,15 @@ import androidx.camera.core.Preview
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.viewModelScope
-import com.stampcam.app.camera.CameraEngine
+import com.stampcam.app.StampCamApp
 import com.stampcam.app.camera.CaptureMode
 import com.stampcam.app.camera.LastMedia
 import com.stampcam.app.camera.MediaLoader
-import com.stampcam.app.stamp.StampFonts
+import com.stampcam.app.stamp.LogoStore
 import com.stampcam.app.stamp.StampPreset
 import com.stampcam.app.stamp.StampSettings
 import com.stampcam.app.stamp.StampStore
@@ -37,21 +36,23 @@ enum class TimerOption(val seconds: Int, val label: String) {
 }
 
 enum class PanelTab(val label: String) {
-    STYLES("Estilos"), FONT("Fuente"), COLOR("Color"),
-    POSITION("Posición"), FORMAT("Formato"), EFFECTS("Efectos")
+    STYLES("Estilos"), FONT("Fuente"), COLOR("Color"), POSITION("Posición"),
+    FORMAT("Formato"), EFFECTS("Efectos"), LOGO("Logo"), SETTINGS("Ajustes")
 }
 
 class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private val store = StampStore(app)
-    val engine = CameraEngine(app)
+    private val engine = (app as StampCamApp).engine
 
-    // ---- sello
-    var settings by mutableStateOf(StampSettings())
+    // ---- sello y logo
+    var settings by mutableStateOf(store.load())
+        private set
+    var logos by mutableStateOf<List<String>>(emptyList())
         private set
 
     // ---- cámara
-    var mode by mutableStateOf(CaptureMode.PHOTO)
+    var mode by mutableStateOf(if (engine.recording) CaptureMode.VIDEO else CaptureMode.PHOTO)
         private set
     var front by mutableStateOf(false)
         private set
@@ -66,17 +67,15 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
     var zoom by mutableFloatStateOf(1f)
         private set
 
-    // ---- estado de captura
+    // ---- captura
     var countdown by mutableIntStateOf(0)
         private set
     var busy by mutableStateOf(false)
         private set
-    var recording by mutableStateOf(false)
-        private set
-    var recordSeconds by mutableLongStateOf(0L)
-        private set
     var flashPulse by mutableIntStateOf(0)
         private set
+    val recording: Boolean get() = engine.recording
+    val recordSeconds: Long get() = engine.recordSeconds
 
     // ---- orientación física del teléfono (0, 90, 180, 270 en sentido horario)
     var deviceDegrees by mutableIntStateOf(0)
@@ -87,6 +86,8 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
     // ---- interfaz
     var panelOpen by mutableStateOf(false)
     var panelTab by mutableStateOf(PanelTab.STYLES)
+    var viewerOpen by mutableStateOf(false)
+    var blackout by mutableStateOf(false)
     var last by mutableStateOf<LastMedia?>(null)
         private set
     var message by mutableStateOf<String?>(null)
@@ -96,13 +97,13 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
     private var messageJob: Job? = null
 
     init {
-        StampFonts.init(app)
-        settings = store.load()
         engine.stamp = settings
+        engine.onRecordingFinished = { uri, error -> onVideoFinished(uri, error) }
         refreshLast(null, false)
+        refreshLogos()
     }
 
-    // ------------------------------------------------------------------ sello
+    // ------------------------------------------------------------ sello y ajustes
 
     fun update(change: (StampSettings) -> StampSettings) {
         val next = change(settings)
@@ -113,13 +114,54 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun applyPreset(preset: StampPreset) = update { preset.change(it) }
 
+    fun toggleSound() {
+        update { it.copy(sound = !it.sound) }
+        toast(if (settings.sound) "Sonido activado" else "Sonido desactivado")
+    }
+
+    // ------------------------------------------------------------------- logos
+
+    fun selectLogo(id: String) = update { it.copy(logoId = id) }
+
+    fun importLogo(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val id = LogoStore.add(app, uri)
+                val list = LogoStore.list(app)
+                val transparent = LogoStore.bitmap(app, id)?.hasAlpha() == true
+                withContext(Dispatchers.Main) {
+                    logos = list
+                    selectLogo(id)
+                    toast(if (transparent) "Logo añadido" else "Este PNG no tiene fondo transparente")
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { toast(e.message ?: "No se pudo importar el logo") }
+            }
+        }
+    }
+
+    fun removeLogo(id: String) {
+        if (settings.logoId == id) selectLogo("")
+        viewModelScope.launch(Dispatchers.IO) {
+            LogoStore.delete(app, id)
+            val list = LogoStore.list(app)
+            withContext(Dispatchers.Main) { logos = list }
+        }
+    }
+
+    private fun refreshLogos() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val list = LogoStore.list(app)
+            withContext(Dispatchers.Main) { logos = list }
+        }
+    }
+
     // ----------------------------------------------------------------- cámara
 
-    fun bindCamera(owner: LifecycleOwner, surfaceProvider: Preview.SurfaceProvider) {
-        zoom = 1f
+    fun bindCamera(surfaceProvider: Preview.SurfaceProvider) {
+        if (!recording) zoom = 1f
         engine.bind(
-            owner, surfaceProvider, mode, front, settings.videoQuality, flashMode,
-            surfaceRotation(deviceDegrees),
+            surfaceProvider, mode, front, settings.videoQuality, flashMode, surfaceRotation(deviceDegrees),
             onBound = { flash ->
                 hasFlash = flash
                 if (flash && torchOn && mode == CaptureMode.VIDEO) engine.setTorch(true)
@@ -130,11 +172,9 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
 
     private fun locked(): Boolean = recording || busy || countdown > 0
 
-    // @JvmName evita el choque con el setter que Kotlin genera para la propiedad `mode`.
-    @JvmName("selectMode")
-    fun setMode(m: CaptureMode) {
-        if (locked() || m == mode) return
-        mode = m
+    fun selectMode(next: CaptureMode) {
+        if (locked() || next == mode) return
+        mode = next
         torchOn = false
     }
 
@@ -261,26 +301,24 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
         val started = engine.startRecording(
             withAudio = micGranted,
             surfaceRotation = surfaceRotation(deviceDegrees),
-            onStatus = { recordSeconds = it },
-            done = { uri, error ->
-                recording = false
-                recordSeconds = 0L
-                stampDegrees = deviceDegrees
-                engine.setTargetRotation(surfaceRotation(deviceDegrees))
-                if (uri != null) {
-                    toast("Video guardado en la galería")
-                    refreshLast(uri, true)
-                } else {
-                    toast(error ?: "No se pudo guardar el video")
-                }
-            }
+            background = settings.screenOffRecording
         )
-        if (started) {
-            recording = true
-            recordSeconds = 0L
-            if (!micGranted) toast("Grabando sin audio (permiso de micrófono denegado)")
-        } else {
+        if (!started) {
             toast("La cámara aún no está lista")
+        } else if (!micGranted) {
+            toast("Grabando sin audio (permiso de micrófono denegado)")
+        }
+    }
+
+    private fun onVideoFinished(uri: Uri?, error: String?) {
+        blackout = false
+        stampDegrees = deviceDegrees
+        engine.setTargetRotation(surfaceRotation(deviceDegrees))
+        if (uri != null) {
+            toast("Video guardado en la galería")
+            refreshLast(uri, true)
+        } else {
+            toast(error ?: "No se pudo guardar el video")
         }
     }
 
@@ -295,7 +333,10 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun refreshLast(uri: android.net.Uri?, isVideo: Boolean) {
+    /** Actualiza la miniatura (p. ej. después de borrar desde el visor o la galería). */
+    fun reloadLast() = refreshLast(null, false)
+
+    private fun refreshLast(uri: Uri?, isVideo: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             val media = if (uri != null) MediaLoader.fromUri(app, uri, isVideo) else MediaLoader.latest(app)
             withContext(Dispatchers.Main) { last = media }
@@ -303,6 +344,6 @@ class CameraViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        engine.release()
+        engine.onRecordingFinished = null
     }
 }

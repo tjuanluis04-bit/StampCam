@@ -8,6 +8,9 @@ plugins {
 // se firma con tu llave (misma firma en cada build => se puede actualizar sin desinstalar).
 val ksFile: String? = System.getenv("KEYSTORE_FILE")
 
+// Número de ejecución de GitHub Actions: cada APK nuevo tiene una versión mayor que el anterior.
+val buildNumber: Int = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "com.stampcam.app"
     compileSdk = 35
@@ -16,11 +19,22 @@ android {
         applicationId = "com.stampcam.app"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 1 + buildNumber
+        versionName = "1.1.0"
     }
 
     signingConfigs {
+        // Llave de depuración fija incluida en el proyecto: así cada build actualiza la app
+        // instalada sin tener que desinstalarla.
+        getByName("debug") {
+            val stable = file("debug.keystore")
+            if (stable.exists()) {
+                storeFile = stable
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
         if (ksFile != null && file(ksFile).exists()) {
             create("release") {
                 storeFile = file(ksFile)
@@ -36,12 +50,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Sin llave propia, el release se firma con la llave debug para que sea instalable.
-            signingConfig = if (signingConfigs.findByName("release") != null) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // Sin llave propia, el release se firma con la llave fija del proyecto.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 

@@ -41,7 +41,7 @@ fun StampPreviewOverlay(settings: StampSettings, degrees: Int, modifier: Modifie
     }
 
     Canvas(modifier) {
-        if (settings.enabled) {
+        if (settings.enabled || settings.logoId.isNotEmpty()) {
             val time = now
             drawIntoCanvas { c ->
                 renderer.drawOnFrame(c.nativeCanvas, settings, 0f, 0f, size.width, size.height, degrees, false, time)

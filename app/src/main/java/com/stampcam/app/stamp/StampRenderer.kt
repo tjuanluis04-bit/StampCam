@@ -37,6 +37,9 @@ class StampRenderer(private val context: Context) {
     private val platePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val rect = RectF()
+    private val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val logoRect = RectF()
+    private val stampBounds = RectF()
     private val monoBold: Typeface = Typeface.create("monospace", Typeface.BOLD)
 
     private var cachedSig = ""
@@ -81,11 +84,16 @@ class StampRenderer(private val context: Context) {
 
     // ------------------------------------------------------------ API pública
 
-    /** Dibuja el sello anclado a la esquina elegida dentro de un encuadre de w x h píxeles. */
+    /** Dibuja el sello y el logo (si hay) dentro de un encuadre de w x h píxeles. */
     fun draw(canvas: Canvas, s: StampSettings, w: Float, h: Float, nowMillis: Long) {
-        if (!s.enabled) return
+        val stamp = if (s.enabled) drawStamp(canvas, s, w, h, nowMillis) else null
+        if (s.logoId.isNotEmpty()) drawLogo(canvas, s, w, h, stamp)
+    }
+
+    /** Dibuja la fecha/hora en la esquina elegida y devuelve el área que ocupa. */
+    private fun drawStamp(canvas: Canvas, s: StampSettings, w: Float, h: Float, nowMillis: Long): RectF? {
         val lines = linesFor(s, nowMillis)
-        if (lines.isEmpty()) return
+        if (lines.isEmpty()) return null
         val extra = hasExtra(s, lines)
         val base = min(w, h)
         var ts = base * s.sizePercent / 100f
@@ -107,6 +115,54 @@ class StampRenderer(private val context: Context) {
         }
         val y = if (s.position.vertical < 0) margin else h - margin - bh
         paintBlock(canvas, s, block, x, y, pad, s.position.horizontal)
+        stampBounds.set(x, y, x + bw, y + bh)
+        return stampBounds
+    }
+
+    /** Dibuja el logo; si comparte esquina con la fecha, se apila junto a ella sin taparla. */
+    private fun drawLogo(canvas: Canvas, s: StampSettings, w: Float, h: Float, stamp: RectF?) {
+        val logo = LogoStore.bitmap(context, s.logoId) ?: return
+        val base = min(w, h)
+        var lw = base * s.logoSize / 100f
+        var lh = lw * logo.height / logo.width
+        val maxH = h * 0.45f
+        if (lh > maxH) {
+            lw *= maxH / lh
+            lh = maxH
+        }
+        val margin = base * 0.035f
+        val pos = s.logoPosition
+        val x = when (pos.horizontal) {
+            -1 -> margin
+            0 -> (w - lw) / 2f
+            else -> w - margin - lw
+        }
+        var y = when (pos.vertical) {
+            -1 -> margin
+            0 -> (h - lh) / 2f
+            else -> h - margin - lh
+        }
+        if (stamp != null && pos.horizontal == s.position.horizontal && pos.vertical == s.position.vertical) {
+            val gap = base * 0.015f
+            y = if (pos.vertical > 0) stamp.top - gap - lh else stamp.bottom + gap
+        }
+        val opacity = s.logoOpacity.coerceIn(0.05f, 1f)
+        if (s.logoShadow) {
+            val mask = LogoStore.shadowMask(context, s.logoId)
+            if (mask != null) {
+                logoPaint.color = Color.BLACK
+                logoPaint.alpha = (255f * 0.14f * opacity).toInt()
+                for (k in 1..3) {
+                    val off = lw * 0.004f * k
+                    logoRect.set(x + off, y + off, x + off + lw, y + off + lh)
+                    canvas.drawBitmap(mask, null, logoRect, logoPaint)
+                }
+            }
+        }
+        logoPaint.color = Color.WHITE
+        logoPaint.alpha = (255f * opacity).toInt()
+        logoRect.set(x, y, x + lw, y + lh)
+        canvas.drawBitmap(logo, null, logoRect, logoPaint)
     }
 
     /**
@@ -120,7 +176,7 @@ class StampRenderer(private val context: Context) {
         cropLeft: Float, cropTop: Float, cropW: Float, cropH: Float,
         rotation: Int, mirror: Boolean, nowMillis: Long
     ) {
-        if (!s.enabled) return
+        if (!s.enabled && s.logoId.isEmpty()) return
         val r = ((rotation % 360) + 360) % 360
         val upW = if (r == 90 || r == 270) cropH else cropW
         val upH = if (r == 90 || r == 270) cropW else cropH

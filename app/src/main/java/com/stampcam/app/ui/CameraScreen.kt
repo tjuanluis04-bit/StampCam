@@ -1,7 +1,5 @@
 package com.stampcam.app.ui
 
-import android.content.Context
-import android.content.Intent
 import android.view.OrientationEventListener
 import androidx.activity.compose.BackHandler
 import androidx.camera.core.ImageCapture
@@ -53,11 +51,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.FlipCameraAndroid
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Brightness2
+import androidx.compose.material.icons.rounded.DateRange
 import androidx.compose.material.icons.rounded.FlashAuto
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
-import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.FlipCameraAndroid
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Timer
@@ -93,7 +94,9 @@ import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.stampcam.app.camera.CaptureMode
 import com.stampcam.app.camera.LastMedia
 import com.stampcam.app.stamp.VideoQualityOption
@@ -119,7 +122,7 @@ fun CameraScreen(vm: CameraViewModel, micGranted: Boolean) {
     // Reenlaza la cámara cuando cambia el modo, el lente o la calidad de video.
     LaunchedEffect(vm.mode, vm.front, vm.settings.videoQuality) {
         streaming = false
-        vm.bindCamera(owner, previewView.surfaceProvider)
+        vm.bindCamera(previewView.surfaceProvider)
     }
 
     DisposableEffect(previewView, owner) {
@@ -137,6 +140,8 @@ fun CameraScreen(vm: CameraViewModel, micGranted: Boolean) {
         if (listener.canDetectOrientation()) listener.enable()
         onDispose { listener.disable() }
     }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.reloadLast() }
 
     LaunchedEffect(vm.flashPulse) {
         if (vm.flashPulse > 0) {
@@ -280,6 +285,16 @@ fun CameraScreen(vm: CameraViewModel, micGranted: Boolean) {
         if (shutterFlash.value > 0.01f) {
             Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = shutterFlash.value)))
         }
+
+        if (vm.blackout) Blackout { vm.blackout = false }
+
+        AnimatedVisibility(
+            visible = vm.viewerOpen,
+            enter = fadeIn() + scaleIn(initialScale = 0.92f),
+            exit = fadeOut() + scaleOut(targetScale = 0.92f)
+        ) {
+            MediaViewer(onClose = { vm.viewerOpen = false }, onChanged = { vm.reloadLast() })
+        }
     }
 }
 
@@ -310,7 +325,7 @@ private fun TopBar(vm: CameraViewModel, iconRot: Float, modifier: Modifier = Mod
             .height(56.dp)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (vm.recording) RecordingPill(vm.recordSeconds)
 
@@ -323,7 +338,13 @@ private fun TopBar(vm: CameraViewModel, iconRot: Float, modifier: Modifier = Mod
                 iconRotation = iconRot, enabled = !locked
             )
         }
-        if (!vm.recording) {
+        if (vm.recording) {
+            RoundIconButton(
+                Icons.Rounded.Brightness2, "Pantalla negra",
+                onClick = { vm.blackout = true },
+                iconRotation = iconRot
+            )
+        } else {
             if (photo) {
                 RoundIconButton(
                     Icons.Rounded.Timer, "Temporizador",
@@ -337,18 +358,24 @@ private fun TopBar(vm: CameraViewModel, iconRot: Float, modifier: Modifier = Mod
                 QualityChip(s.videoQuality, vm::cycleQuality)
             }
             RoundIconButton(
-                Icons.Rounded.GridOn, "Cuadrícula",
-                onClick = { vm.update { it.copy(grid = !it.grid) } },
-                tint = if (s.grid) AppColors.Accent else Color.White,
+                if (s.sound) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                if (s.sound) "Desactivar sonido" else "Activar sonido",
+                onClick = vm::toggleSound,
+                tint = if (s.sound) Color.White else AppColors.Accent,
                 iconRotation = iconRot
             )
         }
 
         Spacer(Modifier.weight(1f))
 
-        StampTogglePill(s.enabled, compact = vm.recording) { vm.update { it.copy(enabled = !it.enabled) } }
         RoundIconButton(
-            Icons.Rounded.Palette, "Estilo del sello",
+            Icons.Rounded.DateRange, "Fecha y hora",
+            onClick = { vm.update { it.copy(enabled = !it.enabled) } },
+            tint = if (s.enabled) AppColors.Accent else Color(0xFF777C86),
+            iconRotation = iconRot
+        )
+        RoundIconButton(
+            Icons.Rounded.Palette, "Personalizar",
             onClick = { vm.panelOpen = true },
             tint = AppColors.OnAccent, background = AppColors.Accent,
             label = if (vm.recording) null else "Estilo"
@@ -399,28 +426,10 @@ private fun QualityChip(quality: VideoQualityOption, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun StampTogglePill(on: Boolean, compact: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .height(44.dp)
-            .clip(RoundedCornerShape(50))
-            .background(AppColors.Scrim)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(Modifier.size(9.dp).clip(CircleShape).background(if (on) AppColors.Accent else Color(0xFF777C86)))
-        if (!compact) Text("Sello", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
 // ============================================================ controles inferiores
 
 @Composable
 private fun BottomControls(vm: CameraViewModel, micGranted: Boolean, iconRot: Float) {
-    val context = LocalContext.current
     val locked = vm.recording || vm.busy || vm.countdown > 0
     var flips by remember { mutableIntStateOf(0) }
     val flipAngle by animateFloatAsState(flips * 180f, tween(350), label = "flip")
@@ -445,7 +454,7 @@ private fun BottomControls(vm: CameraViewModel, micGranted: Boolean, iconRot: Fl
             }
         }
 
-        ModeSelector(vm.mode, enabled = !locked, onSelect = vm::setMode)
+        ModeSelector(vm.mode, enabled = !locked, onSelect = vm::selectMode)
 
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 28.dp),
@@ -453,7 +462,7 @@ private fun BottomControls(vm: CameraViewModel, micGranted: Boolean, iconRot: Fl
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Box(Modifier.size(60.dp).alpha(if (vm.recording) 0f else 1f), contentAlignment = Alignment.Center) {
-                GalleryThumb(vm.last, iconRot, enabled = !vm.recording) { vm.last?.let { openMedia(context, it) } }
+                GalleryThumb(vm.last, iconRot, enabled = !vm.recording) { vm.viewerOpen = true }
             }
             ShutterButton(
                 mode = vm.mode,
@@ -532,36 +541,24 @@ private fun GalleryThumb(last: LastMedia?, rotation: Float, enabled: Boolean, on
     val shape = RoundedCornerShape(14.dp)
     Box(
         Modifier
-            .size(52.dp)
+            .size(56.dp)
             .graphicsLayer { rotationZ = rotation }
             .clip(shape)
             .background(AppColors.SurfaceHi)
-            .border(1.5.dp, Color(0x66FFFFFF), shape)
-            .clickable(enabled = enabled && last != null, onClick = onClick),
+            .border(1.5.dp, Color(0x99FFFFFF), shape)
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         val bitmap = last?.thumb
         if (bitmap != null) {
             val image = remember(bitmap) { bitmap.asImageBitmap() }
             Image(
-                bitmap = image, contentDescription = "Última captura",
+                bitmap = image, contentDescription = "Ver capturas",
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
             )
         }
         if (last?.isVideo == true) {
             Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(24.dp))
         }
-    }
-}
-
-private fun openMedia(context: Context, media: LastMedia) {
-    val intent = Intent(Intent.ACTION_VIEW).apply {
-        setDataAndType(media.uri, if (media.isVideo) "video/*" else "image/*")
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    try {
-        context.startActivity(intent)
-    } catch (e: Exception) {
-        // No hay visor instalado: no pasa nada.
     }
 }

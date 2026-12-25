@@ -39,10 +39,14 @@ import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.LifecycleOwner
 import com.stampcam.app.stamp.StampRenderer
 import com.stampcam.app.stamp.StampSettings
+import com.stampcam.app.stamp.StampStore
 import com.stampcam.app.stamp.VideoQualityOption
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -54,8 +58,9 @@ import java.util.concurrent.TimeUnit
 enum class CaptureMode { PHOTO, VIDEO }
 
 /**
- * Encapsula CameraX: vista previa, foto (con el sello pintado sobre los píxeles) y video
- * (con el sello mezclado en cada fotograma mediante OverlayEffect).
+ * Encapsula CameraX: vista previa, foto (con sello y logo pintados sobre los píxeles) y video
+ * (mezclados en cada fotograma con OverlayEffect). Vive mientras viva la app, para que una
+ * grabación siga aunque se apague la pantalla.
  */
 class CameraEngine(private val app: Application) {
 
@@ -68,27 +73,68 @@ class CameraEngine(private val app: Application) {
     private val photoRenderer = StampRenderer(app)
     private val videoRenderer = StampRenderer(app)
 
-    private val sound = MediaActionSound().apply {
+    private val sounds = MediaActionSound().apply {
         load(MediaActionSound.SHUTTER_CLICK)
         load(MediaActionSound.START_VIDEO_RECORDING)
         load(MediaActionSound.STOP_VIDEO_RECORDING)
     }
+    private val cameraLifecycle = CameraLifecycle()
 
-    /** Ajustes vigentes del sello; los lee el hilo de video en cada fotograma. */
+    /** Ajustes vigentes; los lee el hilo de video en cada fotograma. */
     @Volatile
-    var stamp: StampSettings = StampSettings()
+    var stamp: StampSettings = StampStore(app).load()
+
+    /** true mientras hay una grabación en curso (observable por la interfaz). */
+    var recording by mutableStateOf(false)
+        private set
+    var recordSeconds by mutableLongStateOf(0L)
+        private set
+
+    var onRecordingFinished: ((Uri?, String?) -> Unit)? = null
 
     private var camera: Camera? = null
+    private var preview: Preview? = null
+    private var surfaceProvider: Preview.SurfaceProvider? = null
     private var imageCapture: ImageCapture? = null
     private var videoCapture: VideoCapture<Recorder>? = null
     private var overlay: OverlayEffect? = null
-    private var recording: Recording? = null
+    private var activeRecording: Recording? = null
+    private var uiVisible = false
+    private var previewDetached = false
+    private var backgroundAllowed = false
+
+    // ----------------------------------------------------------- ciclo de vida
+
+    /** La Activity avisa si está a la vista. Grabando, la cámara sigue con la pantalla apagada. */
+    fun onUiVisibility(visible: Boolean) {
+        uiVisible = visible
+        if (visible) {
+            if (previewDetached) {
+                previewDetached = false
+                surfaceProvider?.let { preview?.setSurfaceProvider(it) }
+            }
+        } else if (recording) {
+            // Sin vista previa, la cámara sigue alimentando al video aunque no haya pantalla.
+            preview?.setSurfaceProvider(null)
+            previewDetached = true
+            if (!backgroundAllowed) stopRecording()
+        }
+        updateLifecycle()
+    }
+
+    /** La Activity se destruyó: su vista previa ya no sirve (la nueva se conecta al abrirse). */
+    fun onUiDestroyed() {
+        surfaceProvider = null
+    }
+
+    private fun updateLifecycle() {
+        cameraLifecycle.activate(uiVisible || recording)
+    }
 
     // ------------------------------------------------------------------ enlace
 
     fun bind(
-        owner: LifecycleOwner,
-        surfaceProvider: Preview.SurfaceProvider,
+        viewSurface: Preview.SurfaceProvider,
         mode: CaptureMode,
         front: Boolean,
         quality: VideoQualityOption,
@@ -97,8 +143,17 @@ class CameraEngine(private val app: Application) {
         onBound: (Boolean) -> Unit,
         onFailed: (String) -> Unit
     ) {
+        surfaceProvider = viewSurface
+        if (recording) {
+            // No se interrumpe la grabación: solo se vuelve a conectar la vista previa.
+            preview?.setSurfaceProvider(viewSurface)
+            previewDetached = false
+            onBound(camera?.cameraInfo?.hasFlashUnit() == true)
+            return
+        }
         val future = ProcessCameraProvider.getInstance(app)
         future.addListener({
+            if (recording) return@addListener
             try {
                 val provider = future.get()
                 provider.unbindAll()
@@ -114,10 +169,12 @@ class CameraEngine(private val app: Application) {
                     AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
                 }
 
-                val preview = Preview.Builder()
+                val newPreview = Preview.Builder()
                     .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(ratio).build())
                     .build()
-                preview.setSurfaceProvider(surfaceProvider)
+                newPreview.setSurfaceProvider(viewSurface)
+                preview = newPreview
+                previewDetached = false
 
                 val bound: Camera
                 if (photo) {
@@ -135,7 +192,7 @@ class CameraEngine(private val app: Application) {
                         .setTargetRotation(surfaceRotation)
                         .build()
                     imageCapture = capture
-                    bound = provider.bindToLifecycle(owner, selector, preview, capture)
+                    bound = provider.bindToLifecycle(cameraLifecycle, selector, newPreview, capture)
                 } else {
                     val qualitySelector = QualitySelector.from(
                         quality.toQuality(),
@@ -147,11 +204,11 @@ class CameraEngine(private val app: Application) {
                     val effect = buildOverlay()
                     overlay = effect
                     val group = UseCaseGroup.Builder()
-                        .addUseCase(preview)
+                        .addUseCase(newPreview)
                         .addUseCase(video)
                         .addEffect(effect)
                         .build()
-                    bound = provider.bindToLifecycle(owner, selector, group)
+                    bound = provider.bindToLifecycle(cameraLifecycle, selector, group)
                 }
                 camera = bound
                 onBound(bound.cameraInfo.hasFlashUnit())
@@ -177,7 +234,7 @@ class CameraEngine(private val app: Application) {
         var drawn = false
         effect.setOnDrawListener { frame ->
             val s = stamp
-            if (s.enabled) {
+            if (s.enabled || s.logoId.isNotEmpty()) {
                 val canvas = frame.overlayCanvas
                 canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                 val crop = frame.cropRect
@@ -223,7 +280,7 @@ class CameraEngine(private val app: Application) {
 
     fun setTargetRotation(surfaceRotation: Int) {
         imageCapture?.targetRotation = surfaceRotation
-        if (recording == null) videoCapture?.targetRotation = surfaceRotation
+        if (!recording) videoCapture?.targetRotation = surfaceRotation
     }
 
     /** Aplica el zoom y devuelve el valor realmente aplicado. */
@@ -244,6 +301,10 @@ class CameraEngine(private val app: Application) {
         camera?.cameraControl?.startFocusAndMetering(action)
     }
 
+    private fun play(sound: Int) {
+        if (stamp.sound) sounds.play(sound)
+    }
+
     // --------------------------------------------------------------------- foto
 
     fun takePhoto(done: (Uri) -> Unit, fail: (String) -> Unit) {
@@ -254,7 +315,7 @@ class CameraEngine(private val app: Application) {
         }
         val shotTime = System.currentTimeMillis()
         val settings = stamp
-        sound.play(MediaActionSound.SHUTTER_CLICK)
+        play(MediaActionSound.SHUTTER_CLICK)
         capture.takePicture(ioExecutor, object : ImageCapture.OnImageCapturedCallback() {
             override fun onCaptureSuccess(image: ImageProxy) {
                 try {
@@ -299,7 +360,7 @@ class CameraEngine(private val app: Application) {
             bitmap = bitmap.copy(Bitmap.Config.ARGB_8888, true) ?: throw IOException("Sin memoria")
         }
 
-        // El sello se pinta ya con la foto derecha, en la esquina elegida del resultado final.
+        // El sello y el logo se pintan con la foto ya derecha, en la esquina elegida.
         photoRenderer.draw(Canvas(bitmap), settings, bitmap.width.toFloat(), bitmap.height.toFloat(), shotTime)
 
         val values = ContentValues().apply {
@@ -332,13 +393,9 @@ class CameraEngine(private val app: Application) {
     // -------------------------------------------------------------------- video
 
     @SuppressLint("MissingPermission")
-    fun startRecording(
-        withAudio: Boolean,
-        surfaceRotation: Int,
-        onStatus: (Long) -> Unit,
-        done: (Uri?, String?) -> Unit
-    ): Boolean {
+    fun startRecording(withAudio: Boolean, surfaceRotation: Int, background: Boolean): Boolean {
         val video = videoCapture ?: return false
+        if (recording) return true
         video.targetRotation = surfaceRotation
 
         val values = ContentValues().apply {
@@ -352,39 +409,53 @@ class CameraEngine(private val app: Application) {
         var pending = video.output.prepareRecording(app, output)
         if (withAudio) pending = pending.withAudioEnabled()
 
-        recording = pending.start(mainExecutor) { event ->
-            when (event) {
-                is VideoRecordEvent.Status ->
-                    onStatus(event.recordingStats.recordedDurationNanos / 1_000_000_000L)
-                is VideoRecordEvent.Finalize -> {
-                    recording = null
-                    sound.play(MediaActionSound.STOP_VIDEO_RECORDING)
-                    if (event.hasError()) {
-                        val tooShort = event.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA
-                        done(null, if (tooShort) "El video es demasiado corto" else "No se pudo guardar el video")
-                    } else {
-                        done(event.outputResults.outputUri, null)
+        play(MediaActionSound.START_VIDEO_RECORDING)
+        recordSeconds = 0L
+        backgroundAllowed = background
+        activeRecording = try {
+            pending.start(mainExecutor) { event ->
+                when (event) {
+                    is VideoRecordEvent.Status -> {
+                        recordSeconds = event.recordingStats.recordedDurationNanos / 1_000_000_000L
                     }
+                    is VideoRecordEvent.Finalize -> finishRecording(event)
+                    else -> Unit
                 }
-                else -> Unit
             }
+        } catch (e: Exception) {
+            Log.e(TAG, "No se pudo iniciar la grabación", e)
+            return false
         }
-        sound.play(MediaActionSound.START_VIDEO_RECORDING)
+        recording = true
+        if (background) RecordingService.start(app, withAudio)
         return true
     }
 
-    fun stopRecording() {
-        recording?.stop()
+    private fun finishRecording(event: VideoRecordEvent.Finalize) {
+        activeRecording = null
+        recording = false
+        recordSeconds = 0L
+        if (backgroundAllowed) RecordingService.stop(app)
+        play(MediaActionSound.STOP_VIDEO_RECORDING)
+        updateLifecycle()
+
+        val uri = event.outputResults.outputUri
+        // Si la cámara se cerró o se llenó la memoria, lo grabado hasta ahí sigue siendo válido.
+        val partial = event.error == VideoRecordEvent.Finalize.ERROR_SOURCE_INACTIVE ||
+            event.error == VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE ||
+            event.error == VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED
+        if (uri != Uri.EMPTY && (!event.hasError() || partial)) {
+            onRecordingFinished?.invoke(uri, null)
+        } else {
+            val tooShort = event.error == VideoRecordEvent.Finalize.ERROR_NO_VALID_DATA
+            onRecordingFinished?.invoke(
+                null, if (tooShort) "El video es demasiado corto" else "No se pudo guardar el video"
+            )
+        }
     }
 
-    // ------------------------------------------------------------------ cierre
-
-    fun release() {
-        recording?.stop()
-        closeOverlay()
-        overlayThread.quitSafely()
-        ioExecutor.shutdown()
-        sound.release()
+    fun stopRecording() {
+        activeRecording?.stop()
     }
 
     private fun stampName(millis: Long): String =
